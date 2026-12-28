@@ -24,6 +24,7 @@ ACCENT = "#5b45f5"
 CYAN = "#38bdf8"
 
 AI_URL = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+QDRANT_URL = os.getenv("QDRANT_URL", "http://127.0.0.1:6333").rstrip("/")
 
 # (path, label, material icon). Order = order of the tabs in the top bar.
 PAGES = [
@@ -281,6 +282,15 @@ def server_health(url: str = AI_URL):
     return None
 
 
+@st.cache_data(ttl=10, show_spinner=False)
+def qdrant_ok(url: str = QDRANT_URL) -> bool:
+    """Does the K13's Qdrant answer? (cached 10 s)"""
+    try:
+        return requests.get(f"{url}/healthz", timeout=2).ok
+    except requests.RequestException:
+        return False
+
+
 def top_nav() -> None:
     """Sticky top bar: brand, a tab per page, the NVIDIA GPU and the K13 link."""
     h = server_health()
@@ -288,8 +298,9 @@ def top_nav() -> None:
         gpu = (h.get("gpus") or [{}])[0]
         vram = (f' {gpu["vram_used_mb"] / 1024:.1f}/{gpu["vram_total_mb"] / 1024:.0f} GB'
                 if gpu.get("vram_used_mb") is not None and gpu.get("vram_total_mb") else "")
-        k13 = "K13 ok" if h.get("embed_loaded") else "K13 offline"
-        pill = (f'<span class="k-dot {"on" if h.get("embed_loaded") else "wait"}"></span>'
+        db = qdrant_ok()
+        k13 = "K13 Qdrant ok" if db else "K13 Qdrant offline"
+        pill = (f'<span class="k-dot {"on" if db and h.get("embed_loaded") else "wait"}"></span>'
                 f'CUDA: <b>{html.escape(str(h.get("llm_hardware", "?")))}</b>{html.escape(vram)}'
                 f' &bull; <i>{k13}</i>')
     else:

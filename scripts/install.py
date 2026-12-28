@@ -2,7 +2,7 @@
 """K13 Chat installer for Ubuntu with an NVIDIA GPU.
 
 Installs the chat side of the K13 AI Hub: the AI server (llama.cpp CUDA build) and the Streamlit portal, as systemd
-user services. Search uses the K13 over the LAN. Run it as your normal user, not with sudo; it is safe to run again.
+user services. Search reads the K13's Qdrant over the LAN. Run it as your normal user, not with sudo; it is safe to run again.
 
     python3 scripts/install.py               the first run creates .env and stops: set K13_HOST, then run it again
     python3 scripts/install.py --launcher    also add "K13 Chat" to the applications menu
@@ -100,7 +100,7 @@ def main() -> int:
     if a.lan:
         k.set_env_value("WEB_HOST", "0.0.0.0")
     cfg = k.load_config()
-    if not k.qdrant_url(cfg) or not k.embed_url(cfg):
+    if not k.qdrant_url(cfg):
         k.die(f"K13_HOST is not set in {k.ENV_FILE}. Put the K13's LAN address there (e.g. K13_HOST=192.168.4.50).")
 
     # 2. Driver, Python environments, llama.cpp
@@ -135,10 +135,6 @@ def main() -> int:
         run_script("desktop_launcher.py")
 
     # 4. Check
-    k.say("Checking the link to the K13 (Qdrant + embeddings)...")
-    if run_script("k13ctl.py", "k13") != 0:
-        k.warn("The K13 is not fully reachable yet. Chat works without it, search does not. Follow the fix above, then: "
-               "scripts/k13ctl.py k13")
     k.say("Waiting up to 2 minutes for the services...")
     urls = {"ai": f"http://127.0.0.1:{cfg.ai_port}/healthz", "web": f"http://127.0.0.1:{cfg.web_port}/"}
     up = {}
@@ -149,6 +145,9 @@ def main() -> int:
         time.sleep(4)
     for key, good in up.items():
         (k.ok if good else k.warn)(f"{key} is {'up' if good else f'not answering yet: scripts/k13ctl.py logs {key}'}")
+    k.say("Checking the K13's Qdrant and the embeddings...")
+    if run_script("k13ctl.py", "k13") != 0:
+        k.warn("Search is not ready yet; chat works without it. Follow the message above, then: scripts/k13ctl.py k13")
 
     print(f"""
 Next steps:

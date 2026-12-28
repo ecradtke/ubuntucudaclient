@@ -2,7 +2,7 @@
 
 The chat LLM is a GGUF model served by llama-server on the NVIDIA GPU (official CUDA build, see
 scripts/install_llama.py). The K13 server keeps its Ollama-style API on port 11434 and forwards chat to llama-server
-on 127.0.0.1:LLAMA_PORT, so the portal talks to one address. Embeddings come from the K13 (server.py).
+on 127.0.0.1:LLAMA_PORT, so the portal talks to one address. Questions are embedded by embedder.py.
 
 Model ids are "<hf-repo>:<quant>" (e.g. "Qwen/Qwen3-8B-GGUF:Q4_K_M"), "<hf-repo>:<file>.gguf", or a local .gguf path.
 """
@@ -251,8 +251,8 @@ def drop_file_cache(path: Optional[str]) -> None:
         pass
 
 
-def stray_llama_pids(own_pid: Optional[int]) -> List[int]:
-    """llama-server processes on our port that are not our current child (left over from a crash or a manual run)."""
+def stray_llama_pids(own_pid: Optional[int], port: int = LLAMA_PORT) -> List[int]:
+    """llama-server processes on `port` that are not our current child (left over from a crash or a manual run)."""
     if psutil is None:
         return []
     found = []
@@ -261,11 +261,21 @@ def stray_llama_pids(own_pid: Optional[int]) -> List[int]:
             if p.info["pid"] == own_pid or p.info["name"] != "llama-server":
                 continue
             argv = p.info["cmdline"] or []
-            if "--port" in argv and argv[argv.index("--port") + 1] == str(LLAMA_PORT):
+            if "--port" in argv and argv[argv.index("--port") + 1] == str(port):
                 found.append(p.info["pid"])
         except (psutil.Error, IndexError):
             continue
     return found
+
+
+def stop_strays(port: int) -> None:
+    """Stop llama-servers that a crash left behind on this port."""
+    for pid in stray_llama_pids(None, port):
+        logger.warning(f"[llama] Stopping a leftover llama-server (pid {pid}) that holds port {port}")
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
 
 
 # ------------------------------------------------------------------------------
@@ -356,12 +366,7 @@ class LlamaServer:
         self.tail.clear()
         self.device_log.clear()
         self.gpu_buffers.clear()
-        for pid in stray_llama_pids(None):
-            logger.warning(f"[llama] Stopping a leftover llama-server (pid {pid}) that holds port {LLAMA_PORT}")
-            try:
-                os.kill(pid, signal.SIGTERM)
-            except Exception:
-                pass
+        stop_strays(LLAMA_PORT)
         time.sleep(0.5)
         if LLAMA_LOG_FILE:
             os.makedirs(os.path.dirname(LLAMA_LOG_FILE), exist_ok=True)

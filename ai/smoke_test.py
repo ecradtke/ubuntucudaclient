@@ -1,5 +1,5 @@
 """K13 smoke test (standard library only): wait until the AI server has the chat model loaded, then run one
-embedding (computed by the K13 over the LAN) and one short chat answer on the NVIDIA GPU. Prints plain messages, never tracebacks. Used by `scripts/k13ctl.py test`.
+question embedding (CPU) and one short chat answer on the NVIDIA GPU. Prints plain messages, never tracebacks. Used by `scripts/k13ctl.py test`.
 
     python3 smoke_test.py [--url http://127.0.0.1:11434] [--wait 900]
 """
@@ -64,7 +64,7 @@ def main():
     h = wait_ready(url, a.wait)
     ok = True
 
-    print(f"[*] Embedding test (via the K13 at {(h or {}).get('embed_url') or 'EMBED_URL not set'})...")
+    print(f"[*] Embedding test ({(h or {}).get('embed_hardware') or '?'})...")
     status, j, err = call(url, "/api/embeddings", {"prompt": "High-NA EUV lithography"}, timeout=120)
     if j and j.get("embedding"):
         print(f"    OK: {len(j['embedding'])} dimensions from {(h or {}).get('embed_model') or '?'}")

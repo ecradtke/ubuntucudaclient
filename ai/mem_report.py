@@ -45,8 +45,8 @@ def main():
     llamas = [r for r in rows if r[0] == "llama-server"]
     own = {r[1] for r in servers}
     stray = [r for r in llamas if r[2] not in own]
-    if len(llamas) > 1 or stray:
-        print(f"\n[!] {len(llamas)} llama-server processes; not started by the AI server: {[r[1] for r in stray]}")
+    if stray:   # the AI server itself runs two: chat (GPU) and question embeddings (CPU)
+        print(f"\n[!] llama-servers not started by the AI server: {[r[1] for r in stray]}")
     m = system_memory()
     print(f"\nsystem: {m.get('total_mb')} MB total, {m.get('available_mb')} MB available, "
           f"{m.get('page_cache_mb')} MB file cache (reclaimable)")

@@ -24,7 +24,7 @@ class Service:
     role: str
     actions: tuple[str, ...]
     log_key: str = ""       # k13svc service whose log to show
-    health: str = ""        # "qdrant", "k13-embed" or "ai": also probe the HTTP health endpoint
+    health: str = ""        # "qdrant" or "ai": also probe the HTTP health endpoint
     remote: bool = False    # runs on the K13: status comes from its HTTP endpoint only
 
     @property
@@ -33,15 +33,13 @@ class Service:
 
 
 # The allowlist. The portal can't stop itself (it would have no page left to start it again from),
-# so the portal only offers restart. The K13 cards have no actions: manage those on the K13's own portal.
+# so the portal only offers restart. The K13 card has no actions: manage it on the K13's own portal.
 SERVICES: tuple[Service, ...] = (
     Service("ai", "k13-chat-ai", "AI server (llama.cpp on CUDA)",
-            "Chat LLM on the NVIDIA GPU; embeddings forwarded to the K13", ("start", "stop", "restart"), health="ai"),
+            "Chat LLM on the NVIDIA GPU; question embeddings on the CPU", ("start", "stop", "restart"), health="ai"),
     Service("web", "k13-chat-web", "Web portal", "This Streamlit portal", ("restart",)),
     Service("qdrant", "K13 qdrant", "Qdrant on the K13", "Vector database (rss_articles), over the LAN", (),
             health="qdrant", remote=True),
-    Service("k13-embed", "K13 openvino", "Embeddings on the K13", "BGE embeddings on the K13's NPU, over the LAN", (),
-            health="k13-embed", remote=True),
 )
 BY_KEY = {s.key: s for s in SERVICES}
 ALLOWED = frozenset((s.key, a) for s in SERVICES for a in s.actions)

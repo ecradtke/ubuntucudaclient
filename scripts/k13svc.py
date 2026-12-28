@@ -7,7 +7,7 @@ Each unit runs `k13ctl.py _run <svc>`, which builds the command line and environ
 start) and then *becomes* that program. systemd restarts it after a failure, stops its whole process group (the
 llama-server child too) and appends its output to logs/<svc>.log.
 
-Qdrant, the RSS sync, the embedding model, backups and reports stay on the K13; the portal reaches them over the LAN.
+The K13 is only used as a database: the portal reads its Qdrant over the LAN.
 Standard library + psutil only (and psutil is optional, so the installer can import this before the venv exists).
 """
 from __future__ import annotations
@@ -108,7 +108,7 @@ class Config:
     ai_port: str
     ai_host: str
     web_port: str
-    k13_host: str         # the K13 on the LAN (Qdrant + embeddings)
+    k13_host: str         # the K13 on the LAN (Qdrant)
 
 
 def load_config(path: Path = ENV_FILE) -> Config:
@@ -131,11 +131,6 @@ def load_config(path: Path = ENV_FILE) -> Config:
 def qdrant_url(cfg: Config) -> str:
     """The K13's Qdrant: QDRANT_URL, else http://K13_HOST:6333 ("" when neither is set)."""
     return cfg.env.get("QDRANT_URL", f"http://{cfg.k13_host}:6333" if cfg.k13_host else "").rstrip("/")
-
-
-def embed_url(cfg: Config) -> str:
-    """The K13's AI server, which computes the embeddings: EMBED_URL, else http://K13_HOST:11434 ("" when unset)."""
-    return cfg.env.get("EMBED_URL", f"http://{cfg.k13_host}:11434" if cfg.k13_host else "").rstrip("/")
 
 
 # ==============================================================================
@@ -186,8 +181,8 @@ def build(key: str, cfg: Optional[Config] = None) -> Tuple[List[str], Dict[str, 
             "LLAMA_PORT": e.get("LLAMA_PORT", "8081"),
             "LLAMA_EXTRA_ARGS": e.get("LLAMA_EXTRA_ARGS"),
             "LLAMA_DEVICE": e.get("LLAMA_DEVICE"),
-            "EMBED_URL": embed_url(cfg),
-            "EMBED_TIMEOUT": e.get("EMBED_TIMEOUT", "60"),
+            "EMBED_MODEL": e.get("EMBED_MODEL"),
+            "EMBED_PORT": e.get("EMBED_PORT", "8083"),
             "LLM_THINKING": e.get("LLM_THINKING", "off"),
             "MAX_NEW_TOKENS": e.get("MAX_NEW_TOKENS", "2048"),
             "SWITCH_ALLOW_CPU": e.get("SWITCH_ALLOW_CPU", "off"),
@@ -201,7 +196,6 @@ def build(key: str, cfg: Optional[Config] = None) -> Tuple[List[str], Dict[str, 
         _need(cfg.py, "Project venv", "run python3 scripts/install.py")
         env.update({
             "QDRANT_URL": qdrant_url(cfg),
-            "EMBED_URL": embed_url(cfg),
             "OLLAMA_HOST": e.get("AI_URL", f"http://127.0.0.1:{cfg.ai_port}"),
             "QDRANT_COLLECTION": e.get("QDRANT_COLLECTION", "rss_articles"),
             "DEFAULT_MODEL": e.get("CHAT_MODEL", DEFAULT_CHAT_MODEL),

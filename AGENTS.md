@@ -1,17 +1,16 @@
-# Architecture and rules: K13 Chat for Ubuntu (llama.cpp CUDA chat, search on the K13)
+# Architecture and rules: K13 Chat for Ubuntu (llama.cpp CUDA chat, search in the K13's Qdrant)
 
 ## Platform
 Runs **natively on Ubuntu 24.04+ with an NVIDIA GPU** (target: RTX 4060, 8 GB) as **systemd user services**. No containers, no Ollama, no PyTorch
 in this repo. All logic and all installer scripts are **Python**; do not add shell scripts. Ported from `ecradtke/gamingport`.
 
-The K13 also runs Ubuntu, with `ecradtke/ubuntu2` (installed in `/opt/fetch42`, root systemd units, bash scripts). It keeps the RSS sync, Qdrant,
-the embedding model (BGE on its NPU), backups and reports; PostgreSQL and FreshRSS are on the NAS. Instructions for the K13 use that repo's commands
-(`./scripts/k13ctl.sh`, services `qdrant` and `openvino`). Its port 11434 has no password: only ever tell the user to open it to this PC.
+The K13 also runs Ubuntu, with `ecradtke/ubuntu2` (in `/opt/fetch42`; `./scripts/k13ctl.sh`). This PC uses it **only as a database**: the portal reads
+its Qdrant on port 6333. Do not call the K13's AI server (port 11434): it has no password and stays on the K13's 127.0.0.1.
 
 ## Services
 | Service | Role | Default address |
 |---|---|---|
-| `ai` | `ai/server.py` (FastAPI), the one AI API: chat goes to a `llama-server` child process (`ai/llama_chat.py`, `127.0.0.1:LLAMA_PORT`, default 8081); embedding endpoints are forwarded to the K13 (`EMBED_URL`); NVIDIA telemetry (`ai/nvidia.py`) | `127.0.0.1:11434` |
+| `ai` | `ai/server.py` (FastAPI), the one AI API: chat goes to a `llama-server` child process (`ai/llama_chat.py`, `127.0.0.1:LLAMA_PORT`, default 8081); questions are embedded by a second `llama-server` on the CPU (`ai/embedder.py`, `127.0.0.1:EMBED_PORT`, default 8083); NVIDIA telemetry (`ai/nvidia.py`) | `127.0.0.1:11434` |
 | `web` | Streamlit portal `web/app.py` | `127.0.0.1:8501` |
 
 `scripts/k13svc.py` writes the units (`k13-chat-<svc>.service`). A unit runs `k13ctl.py _run <svc>`, which reads `.env`, builds the command and
@@ -26,8 +25,9 @@ Exit code 78 means a configuration error and is not retried.
   `SWITCH_ALLOW_CPU=on`.
 
 ## Rules
-1. **Chat = llama.cpp CUDA here; embeddings and Qdrant = the K13.** Keep one API on port 11434. Do not add a local Qdrant or embedding model.
-2. **The search vector must come from the model that indexed Qdrant**, which is the K13's.
+1. **Chat on the GPU and question embeddings on the CPU, both here; Qdrant on the K13.** Keep one API on port 11434. Do not add a local Qdrant.
+2. **Embed questions exactly like ubuntu2 embeds articles** (`_compute_embedding` in its `openvino/server.py`): `BAAI/bge-base-en-v1.5`, no prefix,
+   512 tokens, **mean** pooling (not BGE's default CLS), normalized. `k13ctl.py k13` checks this against the stored vectors.
 3. **Never put secrets in git** (this repository is public). Credentials live only in `.env`: comments on their own line, quote values with spaces.
 4. The scripts run with the system `python3` before the venvs exist: standard library only (psutil is optional in `k13svc.py`).
 5. Nothing listens beyond `127.0.0.1` unless the user sets `WEB_HOST` or `AI_HOST`.

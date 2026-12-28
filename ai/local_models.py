@@ -7,7 +7,7 @@ Scans, without loading anything:
   * The Hugging Face cache (HF_HUB_CACHE / HF_HOME/hub / ~/.cache/huggingface/hub): GGUF files and other repos.
 
 Each entry says how to switch to it: `switch_id` is the id to POST to /api/switch-model (chat), or None when
-llama.cpp cannot run that model here (embedding models live on the K13, so they are listed but never switchable).
+it is not a chat model (the embedding model must match the Qdrant index, so it is listed but not switchable).
 Pure standard library; GGUF headers are read directly (name, architecture, trained context, quantization).
 """
 from __future__ import annotations
@@ -183,9 +183,10 @@ def _gguf_entry(first: str, parts: List[str], source: str, switch_id: str, repo:
     quant = FILE_TYPES.get(ftype) if isinstance(ftype, int) else None
     size = sum(os.path.getsize(p) for p in parts if os.path.exists(p))
     fname = os.path.basename(first)
+    is_embed = "bert" in str(arch) or "embedding" in str(arch)
     return {
         "name": meta.get("general.name") or SPLIT_RE.sub(".gguf", fname)[:-5],
-        "kind": "chat",
+        "kind": "embedding" if is_embed else "chat",
         "format": "GGUF",
         "source": source,
         "repo": repo,
@@ -197,7 +198,7 @@ def _gguf_entry(first: str, parts: List[str], source: str, switch_id: str, repo:
         "params": meta.get("general.size_label"),
         "trained_context": meta.get(f"{arch}.context_length") if arch else None,
         "modified": _mtime(first),
-        "switch_id": switch_id,
+        "switch_id": None if is_embed else switch_id,
     }
 
 
@@ -294,7 +295,7 @@ def scan_hf_cache(cache: str) -> List[Dict[str, Any]]:
             "params": None, "trained_context": cfg.get("max_position_embeddings"),
             "dims": cfg.get("hidden_size") if _looks_like_embedding(cfg) else None,
             "modified": _mtime(os.path.join(cache, folder)),
-            # HF (non-GGUF) weights cannot run in llama.cpp, and embeddings are computed on the K13
+            # HF (non-GGUF) weights cannot run in llama.cpp, and the embedding model must match the index
             "switch_id": None,
         })
     return out

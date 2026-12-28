@@ -19,7 +19,6 @@ top_nav()
 
 AI_URL = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
 QDRANT_URL = os.getenv("QDRANT_URL", "http://127.0.0.1:6333").rstrip("/")
-EMBED_URL = os.getenv("EMBED_URL", "").rstrip("/")
 CONTROLS_ON = os.getenv("SERVICE_CONTROLS", "on").strip().lower() not in ("off", "0", "false", "no")
 CONTROLS_PIN = os.getenv("SERVICE_CONTROLS_PIN", "").strip()
 esc = html.escape
@@ -32,17 +31,15 @@ def port_of(url: str, default: str) -> str:
         return default
 
 
-# Static facts per card: the two local services, then the two K13 services this PC depends on
+# Static facts per card: the two local services, then the K13 database
 CARDS = {
     "ai": {"title": "AI Server (llama.cpp on CUDA)", "port": port_of(AI_URL, "11434"), "mem": "GPU VRAM / System RAM",
            "hw": "NVIDIA GPU",
-           "desc": "FastAPI server: chat via llama.cpp llama-server on the NVIDIA GPU; embedding calls forwarded to the K13"},
+           "desc": "FastAPI server: chat via llama.cpp llama-server on the NVIDIA GPU; question embeddings on the CPU"},
     "web": {"title": "K13 Chat Portal", "port": str(st.get_option("server.port") or 8501), "mem": "Python Runtime", "hw": "Web",
             "desc": "Streamlit web interface for chat, search, telemetry & model switching"},
     "qdrant": {"title": "Qdrant on the K13", "port": port_of(QDRANT_URL, "6333"), "mem": "on the K13", "hw": "K13 (LAN)",
                "desc": f"The K13's vector database ({QDRANT_URL}), kept up to date by the K13's RSS sync"},
-    "k13-embed": {"title": "Embeddings on the K13", "port": port_of(EMBED_URL, "11434"), "mem": "on the K13", "hw": "K13 NPU (LAN)",
-                  "desc": f"The K13's AI server ({EMBED_URL or 'EMBED_URL not set'}) turns each question into a search vector"},
 }
 
 
@@ -52,11 +49,6 @@ def probe_health(key: str):
         if key == "qdrant":
             r = requests.get(f"{QDRANT_URL}/healthz", timeout=3)
             return r.ok, "healthz OK" if r.ok else f"HTTP {r.status_code}"
-        if key == "k13-embed":
-            if not EMBED_URL:
-                return False, "EMBED_URL / K13_HOST not set in .env"
-            d = requests.get(f"{EMBED_URL}/healthz", timeout=5).json()
-            return bool(d.get("embed_loaded")), f"embeddings {'loaded' if d.get('embed_loaded') else 'NOT loaded'} on {d.get('embed_hardware', '?')}"
         if key == "ai":
             r = requests.get(f"{AI_URL}/healthz", timeout=5)
             if not r.ok:
@@ -65,7 +57,7 @@ def probe_health(key: str):
             model = str(d.get("current_model", "")).split("/")[-1]
             return True, f"{d.get('status', 'ok')} · LLM {d.get('llm_hardware', '?')} {model} · embeddings {d.get('embed_hardware', '?')}"
     except requests.RequestException:
-        url = {"ai": AI_URL, "qdrant": QDRANT_URL, "k13-embed": EMBED_URL}.get(key, "")
+        url = {"ai": AI_URL, "qdrant": QDRANT_URL}.get(key, "")
         return False, f"Live probe {url}/healthz: fetch failed" + ("" if key == "ai" else " (K13 off, or closed to this PC? scripts/k13ctl.py k13)")
     except ValueError:
         return False, "bad health response"
@@ -87,14 +79,14 @@ def pill(s: dict) -> str:
 head_l, head_r = st.columns([4, 1.3], vertical_alignment="center")
 with head_l:
     page_title("server", "Services: this NVIDIA PC + the K13 (k13ctl)",
-               "The AI server and portal run on this PC, as systemd user services. Qdrant and embeddings run on the K13 "
-               "and are managed there.")
+               "The AI server and portal run on this PC, as systemd user services. Only the Qdrant database is on the K13, "
+               "and it is managed there.")
 with head_r:
     run_smoke = st.button(":material/terminal: Run Live Smoke Test (k13ctl test)", type="primary", use_container_width=True)
 
 
 def smoke_test() -> list[str]:
-    """Same checks as `k13ctl test`: one embedding (via the K13) and one short generation on the NVIDIA GPU."""
+    """Same checks as `k13ctl test`: one embedding (CPU) and one short generation on the NVIDIA GPU."""
     out = [f"[{datetime.now():%H:%M:%S}] k13ctl test against {AI_URL}"]
     try:
         t0 = time.perf_counter()

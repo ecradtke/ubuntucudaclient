@@ -113,7 +113,7 @@ top_nav()
 # Environment Configuration & Defaults
 # ==============================================================================
 # scripts/k13svc.py exports these URLs when it starts the portal: the AI server on this PC (llama.cpp chat on the
-# NVIDIA GPU, embedding calls forwarded to the K13) and the K13's Qdrant on the LAN.
+# NVIDIA GPU, question embeddings on the CPU) and the K13's Qdrant on the LAN.
 DEFAULT_OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434")
 DEFAULT_QDRANT_HOST = os.getenv("QDRANT_URL", "http://127.0.0.1:6333")
 DEFAULT_COLLECTION = os.getenv("QDRANT_COLLECTION", "rss_articles")
@@ -459,7 +459,7 @@ def html_download_button(question, answer, sources, stats, key):
                        file_name=f"report_{datetime.now():%Y%m%d_%H%M}.html", mime="text/html", key=key)
 
 DEFAULT_LLM_MODEL = os.getenv("DEFAULT_MODEL", "Qwen/Qwen3-8B-GGUF:Q4_K_M")
-DEFAULT_EMBED_MODEL = "BAAI/bge-base-en-v1.5"
+DEFAULT_EMBED_MODEL = "CompendiumLabs/bge-base-en-v1.5-gguf:F16"
 _esc = __import__("html").escape
 
 # ==============================================================================
@@ -470,9 +470,9 @@ st.sidebar.markdown(side_title("sliders", "Cluster Endpoints"), unsafe_allow_htm
 ollama_url = st.sidebar.text_input(
     "Inference Server URL",
     value=DEFAULT_OLLAMA_HOST,
-    help="URL of the AI server on this PC (Ollama-compatible API): llama.cpp chat on the NVIDIA GPU, embeddings from the K13"
+    help="URL of the AI server on this PC (Ollama-compatible API): llama.cpp chat on the NVIDIA GPU, question embeddings on the CPU"
 )
-st.sidebar.markdown(f'<div class="k-hint">AI server: llama.cpp CUDA chat + K13 embeddings (:{ollama_url.rstrip("/").rsplit(":", 1)[-1]})</div>',
+st.sidebar.markdown(f'<div class="k-hint">AI server: llama.cpp CUDA chat + CPU embeddings (:{ollama_url.rstrip("/").rsplit(":", 1)[-1]})</div>',
                     unsafe_allow_html=True)
 
 # Connect to the inference engine and read its telemetry
@@ -483,7 +483,7 @@ available_models = []
 engine_hardware_info = "llama.cpp CUDA"
 is_ai_server = False
 llm_hw = "GPU"
-embed_hw = "K13"
+embed_hw = "CPU"
 _health = {}
 
 try:
@@ -492,7 +492,7 @@ try:
         is_ai_server = True
         _health = h_resp.json()
         llm_hw = _health.get("llm_hardware", "GPU")
-        embed_hw = _health.get("embed_hardware", "K13")
+        embed_hw = _health.get("embed_hardware", "CPU")
         engine_hardware_info = f"llama.cpp CUDA • {llm_hw}"
 except Exception:
     pass
@@ -809,7 +809,7 @@ st.sidebar.caption(
 # ==============================================================================
 col1, col2, col3, col4 = st.columns(4)
 
-_embed_short = {"BAAI/bge-base-en-v1.5": "BGE-Base", "BAAI/bge-small-en-v1.5": "BGE-Small"}.get(
+_embed_short = {"CompendiumLabs/bge-base-en-v1.5-gguf:F16": "BGE-Base", "CompendiumLabs/bge-small-en-v1.5-gguf:F16": "BGE-Small"}.get(
     _current_embed_model, _current_embed_model.split("/")[-1])
 _embed_dims = EMBED_DIMS.get(_current_embed_model)
 with col1:
@@ -896,7 +896,7 @@ if not st.session_state.messages and not preset_query:
     st.markdown(
         f'<div class="k-welcome"><div class="k-welcome-logo">{icon("zap", CYAN, 28)}</div>'
         '<h3>Welcome to K13 Intelligence Hub</h3>'
-        '<p>Ask anything: llama.cpp chat on your NVIDIA GPU, search through the K13\'s embeddings and Qdrant.</p>'
+        '<p>Ask anything: llama.cpp chat on your NVIDIA GPU, search in the K13\'s Qdrant database.</p>'
         f'<ul><li>• {_esc(llm_hw)}: CUDA LLM ({_esc(model_label(_current_server_model))})</li>'
         f'<li>• {_esc(embed_hw)}: {_esc(_embed_short)} {_embed_dims or ""}-dim Vector Embeddings</li>'
         '<li>• Grounded citations with direct source links</li></ul></div>', unsafe_allow_html=True)

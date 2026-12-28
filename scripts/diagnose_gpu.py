@@ -85,7 +85,7 @@ def main() -> None:
         with urllib.request.urlopen(f"http://127.0.0.1:{cfg.ai_port}/healthz", timeout=20) as r:
             d = json.load(r)
         for key in ("status", "current_model", "llm_pipeline", "llm_device_name", "llm_gpu_layers", "llm_gpu_buffers_mib",
-                    "llm_max_context", "llm_hardware", "available_devices", "llm_fallback_reason", "llm_error", "embed_url",
+                    "llm_max_context", "llm_hardware", "available_devices", "llm_fallback_reason", "llm_error",
                     "embed_model", "embed_hardware", "embed_error"):
             print(f"{key:22s} {json.dumps(d.get(key))}")
         for line in d.get("llm_device_log") or []:
@@ -94,13 +94,13 @@ def main() -> None:
         print("not answering (stopped or still starting? scripts/k13ctl.py status)")
 
     title(f"The K13 ({cfg.k13_host or 'K13_HOST not set'})")
-    for name, base in (("Qdrant", k.qdrant_url(cfg)), ("Embeddings", k.embed_url(cfg))):
-        try:
-            with urllib.request.urlopen(f"{base}/healthz", timeout=5):
-                print(f"OK      {name} {base}")
-        except (OSError, ValueError) as ex:
-            print(f"FAILED  {name} {base or '(no address)'}: {ex}")
-    print("If one fails, scripts/k13ctl.py k13 prints the fix.")
+    base = k.qdrant_url(cfg)
+    try:
+        with urllib.request.urlopen(f"{base}/healthz", timeout=5):
+            print(f"OK      Qdrant {base}")
+    except (OSError, ValueError) as ex:
+        print(f"FAILED  Qdrant {base or '(no address)'}: {ex}")
+    print("scripts/k13ctl.py k13 checks more and prints fixes.")
 
     title("Recent device and error lines (logs/ai.log)")
     pat = re.compile(r"CUDA|failed|fallback|error|offloaded|using device|out of memory|\[llama\] Ready|\[embed\]")

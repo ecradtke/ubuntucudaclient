@@ -1,4 +1,4 @@
-"""Model Switcher page: NVIDIA GPU status, curated GGUF chat models (llama.cpp CUDA), the K13 link and memory controls."""
+"""Model Switcher page: NVIDIA GPU status, curated GGUF chat models (llama.cpp CUDA), question embeddings and memory controls."""
 import html
 import os
 import time
@@ -24,13 +24,13 @@ DEFAULT_LLM_MODEL = os.getenv("DEFAULT_MODEL", "Qwen/Qwen3-8B-GGUF:Q4_K_M")
 esc = html.escape
 
 page_title("cpu", "NVIDIA GPU: llama.cpp (CUDA)",
-           "Chat models run in llama.cpp (llama-server, GGUF) on this PC's NVIDIA GPU. Search uses the K13: its "
-           "embedding model turns the question into a vector and its Qdrant finds the articles.")
+           "Chat models run in llama.cpp (llama-server, GGUF) on this PC's NVIDIA GPU. The CPU turns questions "
+           "into vectors, and only the K13's Qdrant database is used over the network.")
 
 server_health.clear()  # this page should always show the live state
 h = server_health(AI_URL) or {}
 current, state, error = switch_status(AI_URL, "llm", DEFAULT_LLM_MODEL)
-current_embed, _, _ = switch_status(AI_URL, "embed", "BAAI/bge-base-en-v1.5")
+current_embed, _, _ = switch_status(AI_URL, "embed", "CompendiumLabs/bge-base-en-v1.5-gguf:F16")
 details = h.get("device_details") or {}
 
 
@@ -70,18 +70,17 @@ with c1:
         st.markdown(status_card("NVIDIA GPU", value, sub, "on" if on_gpu else "wait", "cpu"), unsafe_allow_html=True)
 with c2:
     if not h:
-        st.markdown(status_card("K13 Embeddings + Qdrant", "Server offline", "", "off", "cpu", "#c084fc"),
-                    unsafe_allow_html=True)
+        st.markdown(status_card("Question Embeddings", "Server offline", "", "off", "cpu", "#c084fc"), unsafe_allow_html=True)
     else:
         ok = bool(h.get("embed_loaded"))
         dims = EMBED_DIMS.get(current_embed)
-        sub = (f"Model: {esc(str(current_embed or '?').split('/')[-1])}" + (f" ({dims} dims)" if dims else "") +
-               f"<br>On the K13's {esc(str(h.get('embed_hardware') or '?').replace('K13 ', ''))}"
-               f"<br>{esc(str(h.get('embed_url') or 'EMBED_URL not set'))}")
+        sub = (f"Model: {esc(model_label(current_embed or '?'))}" + (f" ({dims} dims)" if dims else "") +
+               f"<br>Device: {esc(str(h.get('embed_hardware') or '?'))}, no VRAM used"
+               "<br>Same model as the K13's Qdrant index")
         if not ok and h.get("embed_error"):
             sub += f"<br>{esc(str(h['embed_error'])[:160])}"
-        st.markdown(status_card("K13 Embeddings + Qdrant", "Connected" if ok else "K13 not reachable", sub,
-                                "on" if ok else "off", "cpu", "#c084fc"), unsafe_allow_html=True)
+        st.markdown(status_card("Question Embeddings", "Ready" if ok else "Not ready", sub,
+                                "on" if ok else "wait", "cpu", "#c084fc"), unsafe_allow_html=True)
 with c3:
     allow_cpu = env_value("SWITCH_ALLOW_CPU", "off").lower() in ("on", "1", "true", "yes")
     sub = (f"CPU fallback for large models: <b>{'on' if allow_cpu else 'off'}</b> (SWITCH_ALLOW_CPU in .env)<br>"
@@ -254,9 +253,8 @@ else:
             st.rerun()
         st.caption(f"Switch id: `{chosen['switch_id']}`")
 
-# ------------------------------------------------------------------------------ embedding model (on the K13)
-section("brain", "Embedding Model (on the K13)")
-st.caption("The K13 indexes the articles into Qdrant with its own embedding model, and this PC asks the K13 to embed "
-           "each question with the same model, so the vectors always match. To change the embedding model, switch it "
-           f"in the K13's portal (Model Switcher there); its RSS sync re-indexes Qdrant. Current: "
-           f"{current_embed or 'unknown (K13 not reachable)'}.")
+# ------------------------------------------------------------------------------ embedding model
+section("brain", "Embedding Model")
+st.caption("This PC's CPU turns each question into a vector with the same model the K13 used for the articles in Qdrant. "
+           "If you change the model on the K13, set the matching GGUF as EMBED_MODEL in .env here and check it with "
+           f"scripts/k13ctl.py k13. Current: {current_embed or 'unknown (AI server offline)'}.")

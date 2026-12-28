@@ -4,18 +4,19 @@
     k13ctl status
     k13ctl {start|stop|restart} {ai|web|all}
     k13ctl logs {ai|web} [lines]   follow live in a console; piped, print the last lines
-    k13ctl test            wait for the chat model, then embedding (via the K13) + chat smoke tests
-    k13ctl k13             check the link to the K13: Qdrant collection and embedding server
+    k13ctl test            wait for the chat model, then embedding + chat smoke tests
+    k13ctl k13             check the K13's Qdrant, and that questions are embedded like its articles
     k13ctl gpu             NVIDIA GPU: VRAM, load, temperature (nvidia-smi)
     k13ctl mem             memory per process (RAM + VRAM), leftover llama-servers
     k13ctl probe [--sizes 4000,12000]   chat answers at several prompt sizes (does the context fit in VRAM?)
 
-The RSS sync, Qdrant, the embedding model, backups and reports run on the K13, not here.
+The K13 is only used for its Qdrant database (its RSS sync fills it).
 Run it as scripts/k13ctl.py (it switches to the project's .venv by itself).
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -27,7 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k13svc as k  # noqa: E402
 
 ALL = list(k.START_ORDER)
-UFW_RULE = "sudo ufw prepend allow from <this PC's address> to any port {port} proto tcp"
+MATCH = 0.98   # cosine similarity; the K13's NPU rounds a little differently, another model or pooling is far below
 
 
 def use_venv() -> None:
@@ -65,9 +66,9 @@ def health_line(cfg) -> None:
         sw = d.get("model_switch") or {}
         print(f"          chat model {sw.get('state')} {sw.get('error') or ''}")
         if d.get("embed_loaded"):
-            print(f"          embeddings: {d.get('embed_model') or '?'} on the {d.get('embed_hardware')} ({d.get('embed_url')})")
+            print(f"          embeddings: {d.get('embed_model') or '?'} on the {d.get('embed_hardware')}")
         else:
-            print(f"[!] embeddings from the K13 not available: {d.get('embed_error')}  (scripts/k13ctl.py k13)")
+            print(f"[!] question embeddings not ready: {d.get('embed_error')}")
     except Exception:
         print("ai      : not responding yet (starting or loading the model: scripts/k13ctl.py logs ai)")
 
@@ -87,37 +88,70 @@ def cmd_status() -> None:
     health_line(cfg)
 
 
+def _post(url: str, body: dict, timeout: float):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    return _get(req, timeout)
+
+
+def cosine(a, b) -> float:
+    return sum(x * y for x, y in zip(a, b)) / ((math.hypot(*a) * math.hypot(*b)) or 1.0)
+
+
+def article_text(p: dict) -> str:
+    """The text the K13 embedded for an article (prompt_text in ubuntu2's rss/sync_freshrss.py)."""
+    return f"Title: {p.get('title')}\nFeed: {p.get('feed')}\n\n{(p.get('text') or '')[:1800]}"
+
+
+def check_vectors(cfg, q: str, coll: str, size) -> bool:
+    """Embed a few stored articles again on this PC and compare with their vectors in Qdrant."""
+    points = _post(f"{q}/collections/{coll}/points/scroll",
+                   {"limit": 5, "with_payload": True, "with_vector": True}, 15)["result"]["points"]
+    points = [p for p in points if isinstance(p.get("vector"), list) and (p.get("payload") or {}).get("text")]
+    if not points:
+        print("    No articles to compare yet.")
+        return True
+    print("[*] Question embeddings on this PC, compared with the stored articles")
+    try:
+        mine = _post(f"http://127.0.0.1:{cfg.ai_port}/api/embed", {"input": [article_text(p["payload"]) for p in points]},
+                     120)["embeddings"]
+    except Exception as e:
+        print(f"[!] not checked, the embedding model is not ready: {e}\n"
+              "    The first start downloads it (~220 MB). See scripts/k13ctl.py status, then run this again.")
+        return False
+    if len(mine[0]) != size:
+        print(f"[!] This PC makes {len(mine[0])}-dim vectors, the collection has {size}: the K13 uses another embedding model.\n"
+              "    Fix: set EMBED_MODEL in .env to the GGUF of the K13's EMBED_MODEL, then scripts/k13ctl.py restart ai.")
+        return False
+    scores = [cosine(a, p["vector"]) for a, p in zip(mine, points)]
+    line = f"similarity {min(scores):.4f} to {max(scores):.4f} on {len(scores)} articles (1 = identical)"
+    if min(scores) < MATCH:
+        print(f"[!] {line}. Search results will be poor.\n"
+              "    The K13 embeds articles differently from this PC: compare EMBED_MODEL in both .env files.")
+        return False
+    print(f"    OK: {line}")
+    return True
+
+
 def cmd_k13() -> int:
-    """Can this PC reach the K13's Qdrant and embedding server? Prints a fix for each failure."""
+    """Is the K13's Qdrant reachable, and do our question vectors match its articles? Prints a fix for each failure."""
     cfg = k.load_config()
-    q, emb = k.qdrant_url(cfg), k.embed_url(cfg)
+    q = k.qdrant_url(cfg)
     coll = cfg.env.get("QDRANT_COLLECTION", "rss_articles")
-    if not q or not emb:
+    if not q:
         print("[!] K13_HOST is not set in .env: put the K13's LAN address there (e.g. K13_HOST=192.168.4.50).")
         return 1
-    ok = True
     print(f"[*] Qdrant on the K13: {q}")
     try:
         info = _get(f"{q}/collections/{coll}", 5).get("result") or {}
         vec = ((info.get("config") or {}).get("params") or {}).get("vectors") or {}
         size = vec.get("size") if isinstance(vec, dict) else None
         print(f"    OK: collection '{coll}', {info.get('points_count', '?')} points, {size or '?'} dims")
+        return 0 if check_vectors(cfg, q, coll, size) else 1
     except Exception as e:
-        ok = False
         print(f"[!] {e}\n    Fix, on the K13 in /opt/fetch42: QDRANT_BIND=0.0.0.0 in .env, then ./scripts/k13ctl.sh restart qdrant.\n"
-              f"    If ufw is on there: {UFW_RULE.format(port=6333)}\n"
-              f"    Here: check K13_HOST / QDRANT_URL in .env.")
-    print(f"[*] Embedding server on the K13: {emb}")
-    try:
-        h = _get(f"{emb}/healthz", 10)
-        print(f"    OK: embeddings {'loaded' if h.get('embed_loaded') else 'NOT loaded'} on the K13's {h.get('embed_hardware')}")
-        ok &= bool(h.get("embed_loaded"))
-    except Exception as e:
-        ok = False
-        print(f"[!] {e}\n    Fix, on the K13 in /opt/fetch42: OV_HOST=0.0.0.0 in .env, then ./scripts/k13ctl.sh restart openvino.\n"
-              f"    If ufw is on there: {UFW_RULE.format(port=11434)}\n"
-              f"    Here: check K13_HOST / EMBED_URL in .env. Details: docs/install_ubuntu.md, step 2.")
-    return 0 if ok else 1
+              "    If ufw is on there: sudo ufw prepend allow from <this PC's address> to any port 6333 proto tcp\n"
+              "    Here: check K13_HOST / QDRANT_URL in .env.")
+        return 1
 
 
 def cmd_gpu() -> int:

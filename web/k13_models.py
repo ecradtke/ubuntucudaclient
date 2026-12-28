@@ -61,11 +61,8 @@ CURATED_LLMS: tuple[LLMModel, ...] = (
 )
 LLM_BY_REPO = {m.repo: m for m in CURATED_LLMS}
 
-CURATED_EMBED_MODELS = {
-    "BAAI/bge-base-en-v1.5": "BGE Base ⭐  •  768 dims  •  ~430 MB  (default, on the K13's NPU)",
-    "BAAI/bge-small-en-v1.5": "BGE Small  •  384 dims  •  ~90 MB  (faster, lower quality)",
-}
-EMBED_DIMS = {"BAAI/bge-base-en-v1.5": 768, "BAAI/bge-small-en-v1.5": 384}
+# GGUFs that can match a K13 index (EMBED_MODEL in .env), and their vector sizes
+EMBED_DIMS = {"CompendiumLabs/bge-base-en-v1.5-gguf:F16": 768, "CompendiumLabs/bge-small-en-v1.5-gguf:F16": 384}
 
 
 def model_label(repo: str) -> str:

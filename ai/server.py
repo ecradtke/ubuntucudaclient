@@ -1,11 +1,10 @@
 """K13 AI server for the Ubuntu NVIDIA PC (port 11434): chat with llama.cpp on the NVIDIA GPU (CUDA).
 
 Chat runs in llama.cpp's llama-server (official CUDA build, GGUF models), started and supervised by this process
-(ai/llama_chat.py). Embeddings are not computed here: the Qdrant collection lives on the K13 and was indexed by the
-K13's own embedding model, so /api/embed, /api/embeddings and /v1/embeddings are forwarded to the K13 AI server
-(EMBED_URL). That keeps the question's vector identical to the stored articles' vectors. The API is unchanged for the
-portal: Ollama-style /api/chat, /api/generate, /api/embed, /api/embeddings, /api/count_tokens, /api/switch-model,
-/healthz, plus OpenAI /v1/embeddings.
+(ai/llama_chat.py). Questions are embedded on this PC's CPU (ai/embedder.py) with the same model and method the K13 used
+for the articles, so only the K13's Qdrant database is needed over the network, and the portal talks to that directly.
+API: Ollama-style /api/chat, /api/generate, /api/embed, /api/embeddings, /api/count_tokens, /api/switch-model, /healthz,
+plus OpenAI /v1/embeddings.
 """
 import os
 import asyncio
@@ -31,15 +30,13 @@ logger = logging.getLogger("ai-server")
 import llama_chat  # noqa: E402  (after logging is configured)
 import local_models  # noqa: E402
 import nvidia  # noqa: E402
+from embedder import EMBED_MODEL, Embedder  # noqa: E402
 from llama_chat import LlamaServer, ThinkFilter  # noqa: E402
 
 # ------------------------------------------------------------------------------
 # Configuration
 # ------------------------------------------------------------------------------
 DEFAULT_LLM_REPO = (os.getenv("CHAT_MODEL") or "").strip() or llama_chat.DEFAULT_CHAT_MODEL
-# The K13's AI server, which owns the embedding model that indexed Qdrant (e.g. http://192.168.4.30:11434).
-EMBED_URL = (os.getenv("EMBED_URL") or "").strip().rstrip("/")
-EMBED_TIMEOUT = float(os.getenv("EMBED_TIMEOUT", "60"))
 # A model switch that only fits on the CPU is treated as a failure (and rolled back) unless this is on.
 SWITCH_ALLOW_CPU = os.getenv("SWITCH_ALLOW_CPU", "off").strip().lower() in ("on", "1", "true", "yes")
 LLM_THINKING = llama_chat.LLAMA_THINKING
@@ -88,9 +85,7 @@ active_models_metadata = {}
 llm_init_error = None
 current_llm_repo = DEFAULT_LLM_REPO
 model_switch_status: Dict[str, Any] = {"state": "idle", "model": DEFAULT_LLM_REPO, "error": None}
-# What the K13 reports about its embedding model (refreshed by /healthz and on start-up)
-remote_embed: Dict[str, Any] = {"url": EMBED_URL, "ok": False, "model": None, "hardware": None, "error": None,
-                                "checked": 0.0}
+embedder = Embedder()
 
 
 def llm_ready() -> bool:
@@ -102,78 +97,18 @@ def llm_max_context() -> Optional[int]:
 
 
 # ------------------------------------------------------------------------------
-# Embeddings: forwarded to the K13 AI server
+# Embeddings (ai/embedder.py)
 # ------------------------------------------------------------------------------
-def _embed_not_configured():
-    raise HTTPException(status_code=503, detail=(
-        "EMBED_URL is not set: put the K13 AI server's address in .env, e.g. EMBED_URL=http://192.168.4.30:11434, "
-        "then scripts/k13ctl.py restart ai. On the K13, set OV_HOST=0.0.0.0 in its .env."))
-
-
-def k13_post(path: str, body: Dict[str, Any]) -> Dict[str, Any]:
-    """POST to the K13 AI server. Errors become HTTP 502/503 with a reason the portal can show."""
-    if not EMBED_URL:
-        _embed_not_configured()
-    try:
-        r = requests.post(f"{EMBED_URL}{path}", json=body, timeout=EMBED_TIMEOUT)
-    except requests.RequestException as e:
-        remote_embed.update(ok=False, error=f"K13 not reachable at {EMBED_URL}: {e}")
-        raise HTTPException(status_code=503, detail=remote_embed["error"] + " (is OV_HOST=0.0.0.0 on the K13 and "
-                                                                          "port 11434 allowed if ufw is on?)")
-    if r.status_code != 200:
-        raise HTTPException(status_code=502, detail=f"K13 AI server {path} answered HTTP {r.status_code}: {r.text[:300]}")
-    remote_embed.update(ok=True, error=None)
-    return r.json()
-
-
-_embed_refresh_lock = threading.Lock()
-
-
-def _probe_k13() -> None:
-    """Ask the K13's /healthz which embedding model it runs and update remote_embed. Never raises."""
-    try:
-        h = requests.get(f"{EMBED_URL}/healthz", timeout=5).json()
-        model = None
-        try:
-            st = requests.get(f"{EMBED_URL}/api/switch-embed-model/status", timeout=5).json()
-            model = st.get("current_model")
-        except Exception:
-            pass
-        remote_embed.update(ok=bool(h.get("embed_loaded", True)), model=model or remote_embed.get("model"),
-                            hardware=h.get("embed_hardware"), error=h.get("embed_error"), checked=time.time())
-    except Exception as e:
-        remote_embed.update(ok=False, error=f"K13 not reachable at {EMBED_URL}: {e}", checked=time.time())
-
-
-def refresh_remote_embed(max_age: float = 30.0) -> Dict[str, Any]:
-    """The K13's embedding status. max_age=0 probes now (start-up); otherwise a stale value is refreshed in the
-    background, so /healthz never waits on a K13 that is switched off (the portal polls it with a 3 s timeout)."""
-    if not EMBED_URL:
-        remote_embed.update(ok=False, error="EMBED_URL is not set in .env (set K13_HOST)")
-        return remote_embed
-    if max_age <= 0:
-        _probe_k13()
-    elif time.time() - remote_embed["checked"] >= max_age and _embed_refresh_lock.acquire(blocking=False):
-        def run():
-            try:
-                _probe_k13()
-            finally:
-                _embed_refresh_lock.release()
-        threading.Thread(target=run, daemon=True).start()
-    return remote_embed
-
-
 def embed_many(texts: List[str]) -> List[List[float]]:
-    """Vectors for several texts, computed by the K13 (one round trip). Blocking: use asyncio.to_thread."""
+    """Vectors for several texts. Blocking: use asyncio.to_thread."""
     if not texts:
         return []
-    data = k13_post("/api/embed", {"input": texts})
-    if data.get("model"):
-        remote_embed["model"] = data["model"]
-    vecs = data.get("embeddings") or []
-    if len(vecs) != len(texts):
-        raise HTTPException(status_code=502, detail="K13 AI server returned the wrong number of embeddings")
-    return vecs
+    if not embedder.ready():
+        raise HTTPException(status_code=503, detail=f"Embedding model not ready: {embedder.status()['error']}")
+    try:
+        return embedder.embed(texts)
+    except (requests.RequestException, RuntimeError) as e:
+        raise HTTPException(status_code=502, detail=f"Embedding failed: {e}")
 
 
 # ------------------------------------------------------------------------------
@@ -217,12 +152,9 @@ def _update_active_model_metadata():
 
 
 def _set_embed_metadata():
-    model = remote_embed.get("model") or "BAAI/bge-base-en-v1.5"
-    short = model.split("/")[-1]
-    entry = {"name": short, "model": short,
-             "details": {"family": "bert", "parameter_size": "base" if "base" in short.lower() else "small",
-                         "format": "remote (K13)"}}
-    for alias in [short, "nomic-embed-text", "bge-small-en-v1.5", "bge-base-en-v1.5", model]:
+    short = llama_chat._split_id(EMBED_MODEL)[0].split("/")[-1]
+    entry = {"name": short, "model": short, "details": {"family": "bert", "format": "embedding (CPU)"}}
+    for alias in (short, EMBED_MODEL):
         active_models_metadata[alias] = entry
 
 
@@ -254,18 +186,12 @@ def _watchdog():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     gpus = nvidia.nvidia_smi(max_age=0) or []
-    logger.info("Starting the K13 AI server: llama.cpp chat on the NVIDIA GPU (%s), embeddings from the K13 (%s)",
-                ", ".join(f"{g['name']} {int(g['vram_total_mb'] or 0)} MB" for g in gpus) or "nvidia-smi found no GPU",
-                EMBED_URL or "EMBED_URL not set")
-    await asyncio.to_thread(refresh_remote_embed, 0)
-    if remote_embed["ok"]:
-        logger.info(f"[embed] K13 embeddings OK: {remote_embed['model']} on the K13's {remote_embed['hardware']}")
-    else:
-        logger.warning(f"[embed] K13 embeddings not available yet: {remote_embed['error']}. Chat works; search "
-                       "in the portal needs them.")
+    logger.info("Starting the K13 AI server: llama.cpp chat on the NVIDIA GPU (%s), question embeddings on the CPU",
+                ", ".join(f"{g['name']} {int(g['vram_total_mb'] or 0)} MB" for g in gpus) or "nvidia-smi found no GPU")
     _set_embed_metadata()
+    threading.Thread(target=embedder.run_forever, daemon=True).start()
 
-    # 2. Chat model in the background: the first start downloads the GGUF, and the API should answer meanwhile
+    # Chat model in the background: the first start downloads the GGUF, and the API should answer meanwhile
     def _start_chat():
         model_switch_status.update(state="loading", model=DEFAULT_LLM_REPO, error=None)
         with llm_lock:
@@ -279,6 +205,7 @@ async def lifespan(app: FastAPI):
     threading.Thread(target=_watchdog, daemon=True).start()
     yield
     logger.info("Shutting down: stopping llama-server...")
+    embedder.stop()
     llama.stop()
 
 
@@ -485,8 +412,8 @@ def _local_models_report() -> Dict[str, Any]:
                 m["switch_id"] == current_llm_repo or os.path.normcase(os.path.abspath(m["path"])) == cur_llm_path)
             m["context"] = llama_chat.context_for(m["switch_id"]) if m["switch_id"] else None
         else:
-            m["active"] = False
-    rep.update(current_chat_model=current_llm_repo, current_embed_model=remote_embed.get("model"))
+            m["active"] = os.path.dirname(m["path"]) == llama_chat.local_dir_for(EMBED_MODEL)
+    rep.update(current_chat_model=current_llm_repo, current_embed_model=EMBED_MODEL)
     return rep
 
 
@@ -518,7 +445,7 @@ def get_device_info():
 @app.get("/healthz")
 async def health():
     chat_ok = llama.alive()
-    emb = await asyncio.to_thread(refresh_remote_embed)
+    emb = embedder.status()
     is_healthy = chat_ok and emb["ok"]
     status_str = "healthy" if is_healthy else ("degraded" if (chat_ok or emb["ok"]) else "unhealthy")
     detected_devices, device_details = await asyncio.to_thread(get_device_info)
@@ -528,15 +455,14 @@ async def health():
     return {
         "status": status_str,
         "llm_hardware": llama.device if chat_ok else "Unknown",
-        "embed_hardware": f"K13 {emb.get('hardware') or ''}".strip() if emb["ok"] else "not reachable",
+        "embed_hardware": emb["hardware"],
         "llm_loaded": chat_ok,
         "embed_loaded": emb["ok"],
-        "embed_url": EMBED_URL,
-        "embed_model": emb.get("model"),
+        "embed_model": emb["model"],
         "available_devices": detected_devices,
         "device_details": details,
         "llm_error": llm_init_error,
-        "embed_error": emb.get("error"),
+        "embed_error": emb["error"],
         "llm_fallback_reason": (f"only {llama.offload} layers on the GPU" if chat_ok and llama.device != "GPU" else None),
         "embed_fallback_reason": None,
         "gpus": nvidia.nvidia_smi(),
@@ -671,28 +597,27 @@ async def switch_model_status():
 
 @app.post("/api/switch-embed-model")
 async def switch_embed_model(req: SwitchEmbedModelRequest):
-    """The embedding model belongs to the K13 (it indexed Qdrant), so it is switched there, not here."""
+    """Not switchable: it has to match the vectors already stored in Qdrant."""
     raise HTTPException(status_code=400, detail=(
-        "Embeddings come from the K13, which also indexes Qdrant. Switch the embedding model in the K13 portal "
-        f"({EMBED_URL or 'EMBED_URL not set'}) so the stored vectors and the search vectors keep matching."))
+        "The embedding model must be the one the K13 indexed Qdrant with. If you change it on the K13, set the matching "
+        "GGUF as EMBED_MODEL in .env, restart ai, and check it with: scripts/k13ctl.py k13"))
 
 
 @app.get("/api/switch-embed-model/status")
 async def switch_embed_model_status():
-    """The K13's embedding model, as this server sees it."""
-    emb = await asyncio.to_thread(refresh_remote_embed)
+    """The embedding model on this PC."""
+    emb = embedder.status()
     return {
-        "switch_status": {"state": "ready" if emb["ok"] else "error", "model": emb.get("model"), "error": emb.get("error")},
-        "current_model": emb.get("model"),
+        "switch_status": {"state": embedder.state, "model": emb["model"], "error": emb["error"]},
+        "current_model": emb["model"],
         "embed_loaded": emb["ok"],
-        "embed_hardware": f"K13 {emb.get('hardware') or ''}".strip() if emb["ok"] else "not reachable",
-        "remote": True,
+        "embed_hardware": emb["hardware"],
     }
 
 
 @app.post("/api/embeddings")
 async def ollama_embeddings(req: OllamaEmbedRequest):
-    """Ollama-compatible single embedding, computed by the K13."""
+    """Ollama-compatible single embedding."""
     query = req.prompt or (req.input if isinstance(req.input, str) else req.input[0] if req.input else "")
     if not query:
         raise HTTPException(status_code=400, detail="Missing prompt or input text.")
@@ -750,12 +675,12 @@ async def openai_models():
 
 @app.post("/api/embed")
 async def ollama_embed(req: OllamaEmbedRequest):
-    """Ollama batch embed endpoint, computed by the K13."""
+    """Ollama batch embed endpoint."""
     inputs = req.input or ([req.prompt] if req.prompt else [])
     if isinstance(inputs, str):
         inputs = [inputs]
     results = await asyncio.to_thread(embed_many, list(inputs))
-    return {"model": remote_embed.get("model") or req.model, "embeddings": results}
+    return {"model": EMBED_MODEL, "embeddings": results}
 
 
 @app.post("/v1/embeddings")
@@ -765,7 +690,7 @@ async def openai_embeddings(req: OpenAIEmbeddingRequest):
     return {
         "object": "list",
         "data": [{"object": "embedding", "index": i, "embedding": v} for i, v in enumerate(vecs)],
-        "model": remote_embed.get("model") or req.model,
+        "model": EMBED_MODEL,
         "usage": {"prompt_tokens": 0, "total_tokens": 0},
     }
 

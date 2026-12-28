@@ -242,7 +242,7 @@ class OpenAIEmbeddingRequest(BaseModel):
     input: Union[str, List[str]]
 
 class SwitchModelRequest(BaseModel):
-    model: str = Field(..., description="GGUF model: '<hf-repo>:<quant>', e.g. 'Qwen/Qwen3-8B-GGUF:Q4_K_M'.")
+    model: str = Field(..., description="GGUF model: '<hf-repo>:<quant>', e.g. 'ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M'.")
 
 class SwitchEmbedModelRequest(BaseModel):
     model: str = Field(..., description="Hugging Face repo ID of the embedding model to switch to, e.g. 'BAAI/bge-base-en-v1.5'")
@@ -318,6 +318,8 @@ def run_generation(prompt: str, n_prompt: int, n_new: int, on_text, cancelled: t
     t0, first = time.time(), [None]
     parts, final = [], {}
     think = ThinkFilter(enabled=not LLM_THINKING)
+    if LLM_THINKING and prompt.rstrip().endswith("<think>"):
+        on_text("<think>\n")   # this template (Ornith) opens the block in the prompt; the portal needs the tag to hide it
 
     def emit(text):
         if text:

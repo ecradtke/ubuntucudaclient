@@ -20,7 +20,7 @@ apply_theme()
 top_nav()
 
 AI_URL = os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
-DEFAULT_LLM_MODEL = os.getenv("DEFAULT_MODEL", "Qwen/Qwen3-8B-GGUF:Q4_K_M")
+DEFAULT_LLM_MODEL = os.getenv("DEFAULT_MODEL", "ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M")
 esc = html.escape
 
 page_title("cpu", "NVIDIA GPU: llama.cpp (CUDA)",

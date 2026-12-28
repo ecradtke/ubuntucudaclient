@@ -10,6 +10,7 @@ user services. Search reads the K13's Qdrant over the LAN. Run it as your normal
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import shlex
 import shutil
@@ -68,6 +69,39 @@ def is_up(url: str) -> bool:
         return False
 
 
+def download_models(cfg: k.Config) -> bool:
+    """Download the chat and embedding models from .env that are not on disk yet, with a progress bar."""
+    k.say(f"Chat model: {cfg.env.get('CHAT_MODEL', k.DEFAULT_CHAT_MODEL)}. Downloading what is missing (the default is ~6 GB)...")
+    _, env, _ = k.build("ai", cfg)
+    return subprocess.call([str(cfg.ai_python), str(k.BASE_DIR / "ai" / "download_models.py")], env=env) == 0
+
+
+def check_chat_model(cfg: k.Config, wait: int = 300) -> None:
+    """Wait until the chat model is loaded and say where it runs."""
+    k.say(f"Loading the chat model (up to {wait // 60} minutes)...")
+    deadline = time.time() + wait
+    d, state = {}, "loading"
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{cfg.ai_port}/healthz", timeout=20) as r:
+                d = json.load(r)
+            state = (d.get("model_switch") or {}).get("state")
+        except (OSError, ValueError):
+            pass   # not answering for a moment
+        if state in ("ready", "error"):
+            break
+        time.sleep(3)
+    if state == "ready":
+        where = d.get("llm_hardware")
+        (k.ok if where == "GPU" else k.warn)(
+            f"{d.get('current_model')} is loaded on the {where} with a {d.get('llm_max_context'):,}-token context"
+            + ("" if where == "GPU" else ". It should be on the GPU: run python3 scripts/diagnose_gpu.py"))
+    elif state == "error":
+        k.warn(f"The chat model did not load: {d['model_switch'].get('error')}")
+    else:
+        k.warn("The chat model is still loading. Watch it with: scripts/k13ctl.py logs ai")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--cuda", choices=("12", "13"), default="12", help="llama.cpp build: 12 (default, driver 525+) or 13 (driver 580+)")
@@ -97,6 +131,8 @@ def main() -> int:
         done, msg = k.install_units()
         (k.ok if done else k.die)(msg)
         return 0
+    if msg := k.adopt_default_model():
+        k.ok(msg)
     if a.lan:
         k.set_env_value("WEB_HOST", "0.0.0.0")
     cfg = k.load_config()
@@ -120,7 +156,12 @@ def main() -> int:
     elif run_script("install_llama.py", "--cuda", a.cuda, "--no-restart") != 0:
         k.warn("llama.cpp was not installed; chat will not work until python3 scripts/install_llama.py succeeds.")
 
-    # 3. systemd user services
+    # 3. Models, before the services start, so the download progress is visible here
+    if not download_models(cfg):
+        k.warn("The models were not downloaded (see the error above). The ai service tries again when it starts; "
+               "watch it with scripts/k13ctl.py logs ai")
+
+    # 4. systemd user services
     done, msg = k.install_units()
     if not done:
         k.die(f"systemd did not accept the services: {msg}\n    Run this from a normal login (desktop, console or ssh), "
@@ -134,7 +175,7 @@ def main() -> int:
     if a.launcher:
         run_script("desktop_launcher.py")
 
-    # 4. Check
+    # 5. Check
     k.say("Waiting up to 2 minutes for the services...")
     urls = {"ai": f"http://127.0.0.1:{cfg.ai_port}/healthz", "web": f"http://127.0.0.1:{cfg.web_port}/"}
     up = {}
@@ -145,6 +186,8 @@ def main() -> int:
         time.sleep(4)
     for key, good in up.items():
         (k.ok if good else k.warn)(f"{key} is {'up' if good else f'not answering yet: scripts/k13ctl.py logs {key}'}")
+    if up["ai"]:
+        check_chat_model(cfg)
     k.say("Checking the K13's Qdrant and the embeddings...")
     if run_script("k13ctl.py", "k13") != 0:
         k.warn("Search is not ready yet; chat works without it. Follow the message above, then: scripts/k13ctl.py k13")
@@ -153,7 +196,7 @@ def main() -> int:
 Next steps:
   Portal:         http://localhost:{cfg.web_port}
   Status:         scripts/k13ctl.py status      (services start by themselves {k.autostart()})
-  Watch model:    scripts/k13ctl.py logs ai     (the first start downloads the ~5 GB chat model)
+  Watch model:    scripts/k13ctl.py logs ai
   Test:           scripts/k13ctl.py test""")
     if cfg.env.get("WEB_HOST", "127.0.0.1") == "0.0.0.0":
         print(f"  From your LAN:  http://<this PC's address>:{cfg.web_port}   "

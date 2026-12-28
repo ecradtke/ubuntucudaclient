@@ -37,11 +37,14 @@ CATEGORY_LABELS = {
 # switch to a model downloads it. `context` is the window llama-server is started with on this machine and must match
 # CHAT_MODELS in ai/llama_chat.py (the server reports it as llm_max_context, which wins if they differ).
 # llama-server reserves the whole KV cache in VRAM at load time, so a model that does not fit fails the switch
-# (rolled back). size_gb is the GGUF file; add ~2.5 GB (KV cache + work buffers) to get the VRAM the model needs.
+# (rolled back). size_gb is the GGUF file; add 1-2.5 GB (KV cache + work buffers) to get the VRAM the model needs.
 CURATED_LLMS: tuple[LLMModel, ...] = (
+    LLMModel("ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M", "Ornith 1.5 9B", "9B", 5.8, 32_768, ("reasoning", "coding", "general"),
+             "Default model. Built on Qwen3.5 with extra training for coding and agent work; its KV cache is small, so a "
+             "32K context fits. Answers directly (thinking off, LLM_THINKING in .env).",
+             default=True, recommended=True, badge="🔥"),
     LLMModel("Qwen/Qwen3-8B-GGUF:Q4_K_M", "Qwen3 8B", "8B", 5.0, 24_576, ("reasoning", "coding", "general"),
-             "Default model. Best quality in the 8B class for analysis, RAG and code; answers directly "
-             "(thinking off, LLM_THINKING in .env).", default=True, recommended=True, badge="🔥"),
+             "Dependable all-rounder for analysis, RAG and code; answers directly (thinking off)."),
     LLMModel("unsloth/gemma-4-E4B-it-GGUF:Q4_K_M", "Gemma 4 E4B", "4B effective", 5.0, 32_768, ("general",),
              "Strong instruction following and clean summaries, with a small sliding-window KV cache. "
              "Check it on your card with scripts/k13ctl.py probe."),

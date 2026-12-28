@@ -39,3 +39,25 @@ def test_unit_escapes_systemd_specials():
 
 def test_portal_and_server_agree_on_context_sizes():
     assert {m.repo: m.context for m in k13_models.CURATED_LLMS} == llama_chat.CHAT_MODELS
+
+
+def test_old_default_model_moves_to_the_new_one_once(tmp_path):
+    old, new = k13svc.OLD_CHAT_MODEL, k13svc.DEFAULT_CHAT_MODEL
+    env = tmp_path / ".env"
+    template = f"K13_HOST=192.168.4.50\n{k13svc.OLD_MODEL_NOTE}\nCHAT_MODEL="
+    env.write_text(template + old + "\n")
+    assert new in k13svc.adopt_default_model(env)
+    assert k13svc.read_env(env) == {"K13_HOST": "192.168.4.50", "CHAT_MODEL": new}
+    k13svc.set_env_value("CHAT_MODEL", old, path=env)     # going back to Qwen3 8B later is kept
+    assert k13svc.adopt_default_model(env) == ""
+    assert k13svc.read_env(env)["CHAT_MODEL"] == old
+    env.write_text(template + "/models/mine.gguf\n")      # so is a model of your own
+    k13svc.adopt_default_model(env)
+    assert k13svc.read_env(env)["CHAT_MODEL"] == "/models/mine.gguf"
+
+
+def test_default_model_is_the_same_everywhere():
+    template = (ROOT / ".env.example").read_text(encoding="utf-8")
+    assert k13svc.MODEL_NOTE in template and f"\nCHAT_MODEL={k13svc.DEFAULT_CHAT_MODEL}\n" in template
+    assert llama_chat.DEFAULT_CHAT_MODEL == k13svc.DEFAULT_CHAT_MODEL
+    assert [m.repo for m in k13_models.CURATED_LLMS if m.default] == [k13svc.DEFAULT_CHAT_MODEL]

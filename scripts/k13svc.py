@@ -32,7 +32,11 @@ ENV_FILE = Path(os.getenv("K13_ENV_FILE") or (BASE_DIR / ".env"))
 LOG_DIR = BASE_DIR / "logs"
 UNIT_DIR = Path(os.getenv("XDG_CONFIG_HOME") or (Path.home() / ".config")) / "systemd" / "user"
 EXIT_CONFIG = 78   # EX_CONFIG: a wrong .env or a missing install. systemd does not retry it.
-DEFAULT_CHAT_MODEL = "Qwen/Qwen3-8B-GGUF:Q4_K_M"
+DEFAULT_CHAT_MODEL = "ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M"
+# The default before Ornith, and the .env.example line that named it: adopt_default_model() looks for that line
+OLD_CHAT_MODEL = "Qwen/Qwen3-8B-GGUF:Q4_K_M"
+OLD_MODEL_NOTE = f"# For an 8 GB card (RTX 4060): {OLD_CHAT_MODEL} (default, ~7 GB of VRAM with its 24K context),"
+MODEL_NOTE = f"# For an 8 GB card (RTX 4060): {DEFAULT_CHAT_MODEL} (default, ~6.5 GB of VRAM with its 32K context),"
 
 
 # ==============================================================================
@@ -86,6 +90,23 @@ def set_env_value(key: str, value: str, comment: str = "", path: Path = ENV_FILE
     else:
         lines += ["", *([f"# {comment}"] if comment else []), f"{key}={value}"]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def adopt_default_model(path: Path = ENV_FILE) -> str:
+    """Move a .env made when Qwen3 8B was the default to the new default. Returns what happened ("" = nothing to do).
+
+    Only a .env that still has the old template's note is changed, and the note is updated with it, so this happens
+    once: choosing Qwen3 8B again later sticks. A model you set yourself is kept."""
+    text = path.read_text(encoding="utf-8-sig") if path.exists() else ""
+    if OLD_MODEL_NOTE not in text:
+        return ""
+    path.write_text(text.replace(OLD_MODEL_NOTE, MODEL_NOTE), encoding="utf-8")
+    current = read_env(path).get("CHAT_MODEL")
+    if current != OLD_CHAT_MODEL:
+        return f"The default chat model is now {DEFAULT_CHAT_MODEL}. Yours stays {current}." if current else ""
+    set_env_value("CHAT_MODEL", DEFAULT_CHAT_MODEL, path=path)
+    return (f"Chat model in .env changed from {OLD_CHAT_MODEL} to the new default, {DEFAULT_CHAT_MODEL}. "
+            "To go back, set CHAT_MODEL in .env and run scripts/k13ctl.py restart ai.")
 
 
 def data_home() -> Path:

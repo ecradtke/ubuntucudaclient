@@ -26,7 +26,7 @@ cd ~/k13chat
 python3 scripts/install.py                  # the first run creates .env and stops
 nano .env                                   # set K13_HOST to the K13's address
 python3 scripts/install.py                  # installs everything and starts it
-scripts/k13ctl.py logs ai                   # the first start downloads the models (~5.2 GB); Ctrl+C stops watching
+scripts/k13ctl.py logs ai                   # watch the AI server; Ctrl+C stops watching
 scripts/k13ctl.py k13                       # is the K13's Qdrant reachable, and do the vectors match?
 scripts/k13ctl.py test
 ```
@@ -56,8 +56,8 @@ Then open <http://localhost:8501>. The full guide (VRAM, search, troubleshooting
 ## Notes
 - Search works only if questions are embedded exactly like the articles: `BAAI/bge-base-en-v1.5` with mean pooling, as in ubuntu2.
   `scripts/k13ctl.py k13` embeds a few stored articles again and compares them with their vectors in Qdrant.
-- Qwen3 8B and Llama 3.1 8B run with a 24K context, so they fit in 8 GB next to the desktop. If VRAM runs out while loading, the server retries
-  with 16K, then 8K.
+- The default chat model is `ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M` with a 32K context: about 6.5 GB of VRAM. If VRAM runs out while loading, the
+  server retries with 16K, then 8K.
 - The portal opens on this PC only until you run `python3 scripts/install.py --lan`: Ubuntu's firewall is off by default.
 - Programs, models and data are in `~/.local/share/k13`.
 - Settings live only in `.env` (gitignored, readable only by you). `scripts/k13ctl.py restart all` applies a change.

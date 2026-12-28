@@ -58,7 +58,7 @@ def wait_ready(url, max_wait):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", default="http://127.0.0.1:11434")
-    ap.add_argument("--wait", type=int, default=900, help="seconds to wait for the models (first start downloads ~5 GB)")
+    ap.add_argument("--wait", type=int, default=900, help="seconds to wait for the models (first start downloads ~6 GB)")
     a = ap.parse_args()
     url = a.url.rstrip("/")
     h = wait_ready(url, a.wait)

@@ -41,7 +41,7 @@ LLAMA_THINKING = os.getenv("LLM_THINKING", "off").strip().lower() in ("on", "1",
 HF_TOKEN = (os.getenv("HF_TOKEN") or "").strip() or None
 BASE_URL = f"http://{LLAMA_HOST}:{LLAMA_PORT}"
 
-DEFAULT_CHAT_MODEL = "Qwen/Qwen3-8B-GGUF:Q4_K_M"
+DEFAULT_CHAT_MODEL = "ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M"
 # llama-server's own log file (logs/llama-server.log in the project); blank LLAMA_LOG_FILE in the environment = off
 LLAMA_LOG_FILE = os.getenv("LLAMA_LOG_FILE", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                                           "logs", "llama-server.log"))
@@ -68,11 +68,13 @@ def explain_exit(code: Optional[int]) -> str:
 # cap the portal fits the Prompt Token Allowance to (reported as llm_max_context in /healthz).
 # llama-server allocates the whole KV cache in VRAM when it starts, so a size that does not fit fails at load time
 # (the switch is then rolled back) instead of spilling to slow system RAM. The KV cache is stored as q8_0 (half the
-# memory of f16). Tuned for an 8 GB card (RTX 4060) that also draws the Ubuntu desktop: Qwen3 8B needs about 4.4 GB of
-# weights + 1.8 GB of KV cache at 24K (2.4 GB at 32K) + ~0.5 GB of work buffers, which leaves ~1 GB for the desktop.
+# memory of f16). Tuned for an 8 GB card (RTX 4060) that also draws the Ubuntu desktop. Ornith 1.5 9B: about 4.9 GB of
+# weights, and only 0.6 GB of KV cache at 32K, because 8 of its 32 layers have one (the others keep a small fixed state).
+# Qwen3 8B: about 4.4 GB of weights + 1.8 GB of KV cache at 24K (2.4 GB at 32K). Add ~0.5 GB of work buffers to both.
 # If even that does not fit (a game or a browser holds VRAM), smaller_contexts() says what to try next.
 # Check a model on your card with: scripts/k13ctl.py probe
 CHAT_MODELS: Dict[str, int] = {
+    "ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M": 32_768,
     "Qwen/Qwen3-8B-GGUF:Q4_K_M": 24_576,
     "Qwen/Qwen3-4B-GGUF:Q4_K_M": 32_768,
     "unsloth/gemma-4-E4B-it-GGUF:Q4_K_M": 32_768,
@@ -330,7 +332,7 @@ class LlamaServer:
              "--flash-attn", "on", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0",
              "--jinja", "--no-webui"]
         if not LLAMA_THINKING:
-            a += ["--reasoning-budget", "0"]   # Qwen3 & co. answer directly instead of hidden <think> reasoning
+            a += ["--reasoning-budget", "0"]   # Ornith, Qwen3 & co. answer directly instead of hidden <think> reasoning
         # Pin the GPU explicitly so llama.cpp never picks the CPU: LLAMA_DEVICE from .env (e.g. CUDA1 on a two-GPU
         # PC), else the first CUDA device from --list-devices, else the first GPU it lists.
         if self.gpu_devices and self.has_flag("--device"):
@@ -347,9 +349,9 @@ class LlamaServer:
         # prompt starts faster. Every RAG question has a different prompt, so it only grows RAM after each chat.
         if self.has_flag("--cache-ram"):
             a += ["--cache-ram", "0"]
-        # Newer builds hide info lines by default; we need "offloaded N/M layers" and the buffer sizes in the log
+        # Newer builds hide "offloaded N/M layers" and the buffer sizes below level 4
         if self.has_flag("--log-verbosity"):
-            a += ["--log-verbosity", "3"]
+            a += ["--log-verbosity", "4"]
         # A copy of llama-server's own log in a file: piped output can be lost when the process crashes
         if LLAMA_LOG_FILE and self.has_flag("--log-file"):
             a += ["--log-file", LLAMA_LOG_FILE]
@@ -487,7 +489,7 @@ class LlamaServer:
                 self.gpu_buffers[f"{m.group(1)} {m.group(2)}"] = float(m.group(3))
                 self.backend = self.backend or re.sub(r"\d+$", "", m.group(1))
             m = re.search(r"offloaded (\d+)/(\d+) layers to GPU", line)
-            if m:
+            if m and self.gpu_devices:   # llama-server prints this line on a PC without a GPU too
                 n, total = int(m.group(1)), int(m.group(2))
                 self.offload = f"{n}/{total}"
                 self.device = "GPU" if n == total and total > 0 else ("GPU+CPU" if n > 0 else "CPU")

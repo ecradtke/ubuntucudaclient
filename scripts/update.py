@@ -16,6 +16,8 @@ if __name__ == "__main__":
         sys.exit(subprocess.call([sys.executable, __file__, "--after-pull"]))
 
     from install import make_venv
+    if msg := k.adopt_default_model():
+        k.ok(f"{msg} It is downloaded when the ai service starts.")
     good = make_venv(k.BASE_DIR / ".venv", k.BASE_DIR / "web" / "requirements.txt", upgrade=True)
     if not k.load_config().env.get("AI_PYTHON"):
         good &= make_venv(k.BASE_DIR / ".venv-ai", k.BASE_DIR / "ai" / "requirements.txt", upgrade=True)

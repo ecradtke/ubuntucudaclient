@@ -44,8 +44,7 @@ git clone https://github.com/ecradtke/ubuntucudaclient.git ~/k13chat
 cd ~/k13chat
 python3 scripts/install.py       # creates .env and stops
 nano .env                        # set K13_HOST to the K13's address from step 2
-python3 scripts/install.py
-scripts/k13ctl.py logs ai        # the first start downloads the models (~5.2 GB)
+python3 scripts/install.py       # also downloads the models (~6 GB) and loads the chat model
 scripts/k13ctl.py k13            # Qdrant reachable, and do the vectors match?
 scripts/k13ctl.py test
 ```
@@ -64,7 +63,8 @@ from the model sizes, not measurements on your card:
 
 | Model | Context | VRAM | |
 |---|---|---|---|
-| Qwen3 8B | 24K | ~7 GB | default |
+| Ornith 1.5 9B | 32K | ~6.5 GB | default |
+| Qwen3 8B | 24K | ~7 GB | |
 | Llama 3.1 8B | 24K | ~7 GB | |
 | Gemma 4 E4B | 32K | ~6 GB | check it with `scripts/k13ctl.py probe` |
 | Qwen3 4B, Phi-4 Mini, Gemma 3 4B | 32K | ~5 GB | faster, and leaves room for other programs |
@@ -74,7 +74,11 @@ If a model runs out of VRAM while loading, the server retries with a 16K and the
 (`ctx`). After closing whatever used the VRAM, `scripts/k13ctl.py restart ai` goes back to the full context. `scripts/k13ctl.py probe` checks that
 answers are right at growing prompt sizes. The context sizes are in `CHAT_MODELS` in `ai/llama_chat.py`.
 
-Change the model on the **Model Switcher** page, or set `CHAT_MODEL` in `.env` and restart `ai`.
+Change the model on the **Model Switcher** page (until the next restart), or set `CHAT_MODEL` in `.env` and restart `ai`.
+
+### If you installed when Qwen3 8B was the default
+Run `git pull`, then `python3 scripts/install.py`. It changes `CHAT_MODEL` in your `.env` from Qwen3 8B to Ornith once, downloads it and loads it.
+A different model that you set yourself is kept. To free the 5 GB of the old model: `rm -r ~/.local/share/k13/data/gguf/qwen3-8b-gguf`
 
 ## 5. Everyday commands
 | What | Command |

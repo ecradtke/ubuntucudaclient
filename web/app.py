@@ -458,7 +458,7 @@ def html_download_button(question, answer, sources, stats, key):
     st.download_button("💾 Save as HTML", data=answer_to_html(question, answer, sources, stats).encode("utf-8"),
                        file_name=f"report_{datetime.now():%Y%m%d_%H%M}.html", mime="text/html", key=key)
 
-DEFAULT_LLM_MODEL = os.getenv("DEFAULT_MODEL", "Qwen/Qwen3-8B-GGUF:Q4_K_M")
+DEFAULT_LLM_MODEL = os.getenv("DEFAULT_MODEL", "ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M")
 DEFAULT_EMBED_MODEL = "CompendiumLabs/bge-base-en-v1.5-gguf:F16"
 _esc = __import__("html").escape
 

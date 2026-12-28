@@ -66,7 +66,7 @@ def probe_health(key: str):
             return True, f"{d.get('status', 'ok')} · LLM {d.get('llm_hardware', '?')} {model} · embeddings {d.get('embed_hardware', '?')}"
     except requests.RequestException:
         url = {"ai": AI_URL, "qdrant": QDRANT_URL, "k13-embed": EMBED_URL}.get(key, "")
-        return False, f"Live probe {url}/healthz: fetch failed" + ("" if key == "ai" else " (K13 off, or its firewall?)")
+        return False, f"Live probe {url}/healthz: fetch failed" + ("" if key == "ai" else " (K13 off, or closed to this PC? scripts/k13ctl.py k13)")
     except ValueError:
         return False, "bad health response"
     return None

@@ -107,7 +107,7 @@ def llm_max_context() -> Optional[int]:
 def _embed_not_configured():
     raise HTTPException(status_code=503, detail=(
         "EMBED_URL is not set: put the K13 AI server's address in .env, e.g. EMBED_URL=http://192.168.4.30:11434, "
-        "then scripts/k13ctl.py restart ai. On the K13, set OV_HOST=0.0.0.0 and allow TCP 11434 in its firewall."))
+        "then scripts/k13ctl.py restart ai. On the K13, set OV_HOST=0.0.0.0 in its .env."))
 
 
 def k13_post(path: str, body: Dict[str, Any]) -> Dict[str, Any]:
@@ -119,7 +119,7 @@ def k13_post(path: str, body: Dict[str, Any]) -> Dict[str, Any]:
     except requests.RequestException as e:
         remote_embed.update(ok=False, error=f"K13 not reachable at {EMBED_URL}: {e}")
         raise HTTPException(status_code=503, detail=remote_embed["error"] + " (is OV_HOST=0.0.0.0 on the K13 and "
-                                                                          "port 11434 open in its firewall?)")
+                                                                          "port 11434 allowed if ufw is on?)")
     if r.status_code != 200:
         raise HTTPException(status_code=502, detail=f"K13 AI server {path} answered HTTP {r.status_code}: {r.text[:300]}")
     remote_embed.update(ok=True, error=None)

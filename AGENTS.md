@@ -2,10 +2,11 @@
 
 ## Platform
 Runs **natively on Ubuntu 24.04+ with an NVIDIA GPU** (target: RTX 4060, 8 GB) as **systemd user services**. No containers, no Ollama, no PyTorch
-in this repo. All logic and all installer scripts are **Python**; do not add shell scripts. This is the port of `ecradtke/gamingport` (Windows).
+in this repo. All logic and all installer scripts are **Python**; do not add shell scripts. Ported from `ecradtke/gamingport`.
 
-The K13 (a Windows PC on the LAN) keeps the RSS sync, PostgreSQL, Qdrant, the embedding model (BGE on its NPU), backups and reports. Instructions
-for the K13 itself are therefore Windows commands.
+The K13 also runs Ubuntu, with `ecradtke/ubuntu2` (installed in `/opt/fetch42`, root systemd units, bash scripts). It keeps the RSS sync, Qdrant,
+the embedding model (BGE on its NPU), backups and reports; PostgreSQL and FreshRSS are on the NAS. Instructions for the K13 use that repo's commands
+(`./scripts/k13ctl.sh`, services `qdrant` and `openvino`). Its port 11434 has no password: only ever tell the user to open it to this PC.
 
 ## Services
 | Service | Role | Default address |

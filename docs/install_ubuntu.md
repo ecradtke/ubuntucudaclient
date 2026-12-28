@@ -1,7 +1,7 @@
 # K13 Chat on Ubuntu: install guide
 
 For an Ubuntu PC with an NVIDIA GPU (written for an RTX 4060, 8 GB). This PC runs the chat model and the portal; search uses the **K13** over
-your LAN (its Qdrant and its embedding model).
+your LAN (its Qdrant and its embedding model). The K13 runs Ubuntu too, with [ubuntu2](https://github.com/ecradtke/ubuntu2).
 
 ## 1. Prerequisites
 1. **Ubuntu 24.04 or newer.** llama.cpp's CUDA release needs it. On 22.04, see [Ubuntu 22.04](#ubuntu-2204).
@@ -15,25 +15,48 @@ your LAN (its Qdrant and its embedding model).
    **Enroll MOK** and type that password, or the driver will not load. You do **not** need the CUDA toolkit.
 3. **Packages:** `sudo apt install git python3-venv`
 
-## 2. Open the K13 to this PC (on the K13, which runs Windows)
-In the K13's `.env`:
-```
-OV_HOST=0.0.0.0
-QDRANT_BIND=0.0.0.0
-```
-Allow the two ports for your private network (admin PowerShell on the K13), then restart its services with `scripts\k13ctl restart all`:
-```powershell
-New-NetFirewallRule -DisplayName 'K13 AI Hub (LAN: AI server + Qdrant)' -Direction Inbound -Protocol TCP -LocalPort 11434,6333 -Profile Private -Action Allow
-```
-Note the K13's address (`ipconfig`). Anyone on your LAN can then use the K13's AI server and Qdrant, so keep this to a private home network.
-If this was already done for gamingport, there is nothing to change.
+## 2. Let this PC use the K13
+Do this **on the K13**, in the folder where ubuntu2 is installed (`/opt/fetch42` in its guide).
+
+1. Set these in the K13's `.env` (`nano /opt/fetch42/.env`):
+   ```
+   OV_HOST=0.0.0.0
+   QDRANT_BIND=0.0.0.0
+   ```
+   ubuntu2 ships with `OV_HOST=127.0.0.1`, which keeps the AI server (embeddings) to the K13 itself. `QDRANT_BIND=0.0.0.0` is already its default.
+2. Restart both and note the K13's address:
+   ```bash
+   cd /opt/fetch42
+   ./scripts/k13ctl.sh restart openvino
+   ./scripts/k13ctl.sh restart qdrant
+   ./scripts/k13ctl.sh status
+   hostname -I
+   ```
+3. **Limit port 11434 to this PC.** It has no password: anyone who can reach it can use the K13's models and switch them. Run `hostname -I` on
+   *this* PC for its address (reserve that address in your router so it stays the same), then check the K13's firewall with `sudo ufw status`.
+
+   If it says **inactive**, these commands block only port 11434 and leave ssh, the portal and the share as they are:
+   ```bash
+   sudo ufw default allow incoming
+   sudo ufw allow from <this PC's address> to any port 11434 proto tcp
+   sudo ufw deny 11434/tcp
+   sudo ufw enable
+   ```
+   If it says **active**, only add the two ports this PC needs, and leave the default policy alone:
+   ```bash
+   sudo ufw prepend allow from <this PC's address> to any port 11434 proto tcp
+   sudo ufw prepend allow from <this PC's address> to any port 6333 proto tcp
+   ```
+   The order matters: ufw uses the first rule that matches.
+
+From this PC, `curl http://<the K13's address>:11434/healthz` should now answer. After the install, `scripts/k13ctl.py k13` checks both ports.
 
 ## 3. Install
 ```bash
 git clone https://github.com/ecradtke/ubuntucudaclient.git ~/k13chat
 cd ~/k13chat
 python3 scripts/install.py       # creates .env and stops
-nano .env                        # set K13_HOST
+nano .env                        # set K13_HOST to the K13's address from step 2
 python3 scripts/install.py
 scripts/k13ctl.py logs ai        # the first start downloads the chat model (~5 GB)
 scripts/k13ctl.py test
@@ -86,6 +109,7 @@ Start with `python3 scripts/diagnose_gpu.py`.
 - **`nvidia-smi` fails, or llama.cpp lists no device:** the driver is not loaded. Reinstall it as in step 1, and check the Secure Boot step.
 - **"out of memory" while loading:** `nvidia-smi` lists what uses the VRAM. Close it, or pick a 4B model.
 - **Search says the K13 is not reachable:** `scripts/k13ctl.py k13` prints which part failed and the fix.
+  On the K13, `./scripts/k13ctl.sh status` shows whether its services run. If this PC's address changed, update the ufw rule there.
 - **`Failed to connect to bus`:** run the scripts from a normal login (desktop, console or ssh), not from `su` or `sudo`.
 - **The services stop when you log out of ssh:** `python3 scripts/install.py --boot`, or `sudo loginctl enable-linger $USER`.
 - **Two NVIDIA GPUs:** set `LLAMA_DEVICE=CUDA1` in `.env` to use the second one.

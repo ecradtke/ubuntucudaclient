@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import k13svc as k  # noqa: E402
 
 ALL = list(k.START_ORDER)
+UFW_RULE = "sudo ufw prepend allow from <this PC's address> to any port {port} proto tcp"
 
 
 def use_venv() -> None:
@@ -103,8 +104,9 @@ def cmd_k13() -> int:
         print(f"    OK: collection '{coll}', {info.get('points_count', '?')} points, {size or '?'} dims")
     except Exception as e:
         ok = False
-        print(f"[!] {e}\n    Fix: on the K13 (Windows) set QDRANT_BIND=0.0.0.0 in .env, run scripts\\install.cmd -OpenFirewall "
-              f"(or allow TCP 6333), then scripts\\k13ctl restart qdrant. Check K13_HOST / QDRANT_URL in this .env.")
+        print(f"[!] {e}\n    Fix, on the K13 in /opt/fetch42: QDRANT_BIND=0.0.0.0 in .env, then ./scripts/k13ctl.sh restart qdrant.\n"
+              f"    If ufw is on there: {UFW_RULE.format(port=6333)}\n"
+              f"    Here: check K13_HOST / QDRANT_URL in .env.")
     print(f"[*] Embedding server on the K13: {emb}")
     try:
         h = _get(f"{emb}/healthz", 10)
@@ -112,9 +114,9 @@ def cmd_k13() -> int:
         ok &= bool(h.get("embed_loaded"))
     except Exception as e:
         ok = False
-        print(f"[!] {e}\n    Fix: on the K13 (Windows) set OV_HOST=0.0.0.0 in .env, allow TCP 11434 in its firewall "
-              f"(netsh advfirewall firewall add rule name=\"K13 AI\" dir=in action=allow protocol=TCP localport=11434), "
-              f"then scripts\\k13ctl restart openvino. Check K13_HOST / EMBED_URL in this .env.")
+        print(f"[!] {e}\n    Fix, on the K13 in /opt/fetch42: OV_HOST=0.0.0.0 in .env, then ./scripts/k13ctl.sh restart openvino.\n"
+              f"    If ufw is on there: {UFW_RULE.format(port=11434)}\n"
+              f"    Here: check K13_HOST / EMBED_URL in .env. Details: docs/install_ubuntu.md, step 2.")
     return 0 if ok else 1
 
 
